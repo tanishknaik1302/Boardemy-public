@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+
+# Next.js / build output
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+tsconfig.tsbuildinfo
+
+# env and secrets (never commit)
+.env*
+*.pem
+
+# logs and OS junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# editors
+.vscode/
+.idea/
+
+
+# dist/ and public/ are tracked on purpose: the artifact HTML is built there
+
+
+
+
