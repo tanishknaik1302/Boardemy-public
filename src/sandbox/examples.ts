@@ -48,7 +48,7 @@ export const EXAMPLES: Example[] = [
     id: 'car',
     title: 'Car',
     blurb: 'A chassis, a cabin and four wheels, joined with Assemble so it drives as one car.',
-    tryThis: 'Press Simulate and drive with W A S D. Add a Ramp and jump it!',
+    tryThis: 'Press Simulate and drive with W A S D. Click Ramp in the Props list and jump it!',
     shapes: () =>
       only(
         assemble([
@@ -65,7 +65,7 @@ export const EXAMPLES: Example[] = [
     id: 'rover',
     title: 'Six-wheel rover',
     blurb: 'A Mars-rover style machine: six wheels, a solar panel and a mast with an antenna.',
-    tryThis: 'Press Simulate, add a Bump and drive over it: six wheels keep it steady.',
+    tryThis: 'Press Simulate, place a Bump from Props and drive over it: six wheels keep it steady.',
     shapes: () =>
       only(
         assemble([
@@ -104,14 +104,14 @@ export const EXAMPLES: Example[] = [
     id: 'dominoes',
     title: 'Dominoes',
     blurb: 'Ten loose dominoes standing in a row. Tip the first one and watch the chain.',
-    tryThis: 'Press Simulate, click the first domino and press +X (or drag it).',
+    tryThis: 'Press Simulate, press Play, then pick the first domino and press Push (or drag it).',
     shapes: () => Array.from({ length: 10 }, (_, i) => shape('box', { size: { x: 5, y: 38, z: 20 }, pos: { x: i * 22, y: 0, z: 0 }, color: i % 2 ? WHITE : RED })),
   },
   {
     id: 'tower',
     title: 'Block tower and ball',
     blurb: 'A tower of loose blocks and a heavy ball. Roll the ball into the tower.',
-    tryThis: 'Press Simulate, click the ball and press +X a few times, or grab it and throw it.',
+    tryThis: 'Press Simulate, press Play, then pick the ball and press Push a few times, or drag it and let go.',
     shapes: () => {
       const out: Shape[] = [];
       const colours = [RED, ORANGE, YELLOW, GREEN, BLUE, PINK];
@@ -129,7 +129,7 @@ export const EXAMPLES: Example[] = [
     id: 'ramp',
     title: 'Ball on a ramp',
     blurb: 'A ball at the top of a long ramp, with three dominoes waiting at the bottom.',
-    tryThis: 'Press Simulate and watch it roll. Try Moon gravity, or slow motion.',
+    tryThis: 'Press Simulate, then Play, and watch it roll. Try Moon gravity, or slow motion.',
     shapes: () => [
       shape('wedge', { size: { x: 180, y: 60, z: 60 }, pos: { x: 0, y: 0, z: 0 }, color: ORANGE }),
       shape('sphere', { size: { x: 22, y: 22, z: 22 }, pos: { x: -74, y: 58, z: 0 }, color: BLUE }),

@@ -1,16 +1,16 @@
 /**
  * The Blocks panel: Google Blockly with shape blocks (add a shape, change it, patterns, group / clear) plus
- * Blockly's own loops, logic, maths, variables and "My blocks" (functions). "Run blocks" walks the blocks
- * (no eval) and puts the shapes it made into the editor in one undo step. EXAMPLES are ready-made designs.
+ * Blockly's own loops, logic, maths, variables and "My blocks" (functions), and blocks for the Simulation
+ * space. codeFrom() turns the blocks into a program; program.ts runs it. EXAMPLES are ready-made designs.
  */
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as En from 'blockly/msg/en';
-import type { Editor } from '../shapes/editor';
-import { h, toast } from '../shapes/dialogs';
-import { newId } from '../shapes/geometry';
+import { h } from '../shapes/dialogs';
 import { kv } from '../shapes/store';
-import { HOLE_COLOR, KIND_LABEL, PALETTE, type Shape, type ShapeKind } from '../shapes/types';
+import { KIND_LABEL, PALETTE, type ShapeKind } from '../shapes/types';
+import { COLOURS, LIBRARY, ProgramError } from './program';
+import { FLOORS, MATERIALS, PLANETS } from './sim/physics';
 
 Blockly.setLocale(En as unknown as Record<string, string>);
 
@@ -19,9 +19,6 @@ const KINDS: ShapeKind[] = ['box', 'cylinder', 'sphere', 'roof', 'cone', 'pyrami
 const COLOR_NAMES = ['Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink', 'White', 'Grey', 'Black', 'Brown'];
 type ColorName = 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'purple' | 'pink' | 'white' | 'grey' | 'black' | 'brown';
 const C = Object.fromEntries(COLOR_NAMES.map((n, i) => [n.toLowerCase(), PALETTE[i] ?? '#e8453c'])) as Record<ColorName, string>;
-const MAX_SHAPES = 400;
-const MAX_STEPS = 50000;
-const MAX_DEPTH = 60;
 
 /* ───────── block definitions ───────── */
 const kindField = (name = 'KIND') => ({ type: 'field_dropdown', name, options: KINDS.map((k) => [KIND_LABEL[k], k]) });
@@ -36,6 +33,7 @@ const stmt = (o: object, colour: string) => ({ inputsInline: true, previousState
 const SHAPE_HUE = '#1a6ae0';
 const CHANGE_HUE = '#0e8fb0';
 const PATTERN_HUE = '#6f4bd8';
+const SIM_HUE = '#c2541b';
 
 Blockly.common.defineBlocksWithJsonArray([
   stmt({
@@ -49,6 +47,8 @@ Blockly.common.defineBlocksWithJsonArray([
     tooltip: 'Put a shape on the workplane. Sizes and places are in millimetres. Tick "hole" to make it cut.',
   }, SHAPE_HUE),
   stmt({ type: 'sb_group', message0: 'group everything so far', tooltip: 'Join all the shapes made so far into one solid. Holes cut away what they touch.' }, SHAPE_HUE),
+  stmt({ type: 'sb_wheel', message0: 'add a wheel %1 %2 across %3 wide %4', args0: [colorField(), ...nums('D', 'W'), END], message1: 'at x %1 y %2', args1: nums('X', 'Y'), tooltip: 'A wheel standing on the floor. Assemble it with a body and it can turn.' }, SHAPE_HUE),
+  stmt({ type: 'sb_assemble', message0: 'assemble everything into a machine', tooltip: 'Join the parts so they move together in Simulation, with wheels that turn.' }, SHAPE_HUE),
   stmt({ type: 'sb_clear', message0: 'clear everything', tooltip: 'Throw away the shapes made so far and start again.' }, SHAPE_HUE),
 
   stmt({
@@ -61,6 +61,7 @@ Blockly.common.defineBlocksWithJsonArray([
   stmt({ type: 'sb_resize', message0: 'make it W %1 D %2 H %3', args0: nums('W', 'D', 'H'), tooltip: 'Give the last shape a new size.' }, CHANGE_HUE),
   stmt({ type: 'sb_paint', message0: 'paint it %1', args0: [colorField()], tooltip: 'Give the last shape a new colour.' }, CHANGE_HUE),
   stmt({ type: 'sb_hole', message0: 'make it a hole', tooltip: 'The last shape becomes a hole. Group to cut it out.' }, CHANGE_HUE),
+  stmt({ type: 'sb_round', message0: 'round its edges by %1 mm', args0: nums('R'), tooltip: 'Smooth, rounded edges on the last shape.' }, CHANGE_HUE),
   stmt({ type: 'sb_copy', message0: 'copy it and move the copy by x %1 y %2 up %3', args0: nums('X', 'Y', 'UP'), tooltip: 'Make a copy of the last shape. The copy becomes "it".' }, CHANGE_HUE),
 
   stmt({
@@ -95,6 +96,27 @@ Blockly.common.defineBlocksWithJsonArray([
     args1: nums('S', 'X', 'Y'),
     tooltip: 'Shapes piled on top of each other.',
   }, PATTERN_HUE),
+
+  // the simulation: these run in the Simulation space, under the "when I press Play" block
+  { type: 'sb_when_sim', message0: '▶ when the simulation plays', nextStatement: null, colour: SIM_HUE, tooltip: 'The blocks under this one run in the Simulation space.' },
+  stmt({ type: 'sb_material', message0: 'make it all from %1', args0: [{ type: 'field_dropdown', name: 'M', options: MATERIALS.map((m) => [m.name.toLowerCase(), m.id]) }], tooltip: 'Decides how heavy, grippy and bouncy your design is.' }, SIM_HUE),
+  stmt({
+    type: 'sb_push',
+    message0: 'push with %1 newtons towards %2 ° %3',
+    args0: [...nums('F', 'A'), END],
+    message1: 'at the %1 for %2 seconds',
+    args1: [{ type: 'field_dropdown', name: 'AT', options: [['middle', 'middle'], ['top', 'top'], ['bottom', 'bottom']] }, ...nums('T')],
+    tooltip: '0° is to the right, 90° is to the back. Push low to slide it, push high to tip it.',
+  }, SIM_HUE),
+  stmt({ type: 'sb_drive', message0: 'drive the wheels at %1 turns a second', args0: nums('V'), tooltip: 'Minus drives backwards. 0 lets them roll freely.' }, SIM_HUE),
+  stmt({ type: 'sb_steer', message0: 'steer %1', args0: [{ type: 'field_dropdown', name: 'WAY', options: [['left', 'left'], ['right', 'right'], ['straight', 'straight']] }], tooltip: 'Turns the front wheels.' }, SIM_HUE),
+  stmt({ type: 'sb_brake', message0: 'brake', tooltip: 'Stop the wheels.' }, SIM_HUE),
+  stmt({ type: 'sb_wait', message0: 'wait %1 seconds', args0: nums('T'), tooltip: 'Let the simulation run for a while before the next block.' }, SIM_HUE),
+  stmt({ type: 'sb_gravity', message0: 'set gravity to %1', args0: [{ type: 'field_dropdown', name: 'G', options: PLANETS.map((p) => [p.name, p.id]) }] }, SIM_HUE),
+  stmt({ type: 'sb_floor', message0: 'set the floor to %1', args0: [{ type: 'field_dropdown', name: 'F', options: FLOORS.map((p) => [p.name.toLowerCase(), p.id]) }] }, SIM_HUE),
+  stmt({ type: 'sb_wind', message0: 'wind of %1 m/s towards %2 °', args0: nums('V', 'A') }, SIM_HUE),
+  stmt({ type: 'sb_say', message0: 'say %1', args0: [{ type: 'field_input', name: 'TEXT', text: 'Hello!' }] }, SIM_HUE),
+  { type: 'sb_sense', message0: '%1', args0: [{ type: 'field_dropdown', name: 'WHAT', options: [['speed (m/s)', 'speed'], ['tilt (degrees)', 'tilt'], ['distance moved (mm)', 'distance'], ['time (s)', 'time']] }], output: 'Number', colour: SIM_HUE, tooltip: 'What your design is doing right now.' },
 ]);
 
 const num = (n: number) => ({ shadow: { type: 'math_number', fields: { NUM: n } } });
@@ -104,7 +126,9 @@ const TOOLBOX = {
     {
       kind: 'category', name: 'Shapes', colour: SHAPE_HUE, contents: [
         { kind: 'block', type: 'sb_add', inputs: { W: num(20), D: num(20), H: num(20), X: num(0), Y: num(0), UP: num(0) } },
+        { kind: 'block', type: 'sb_wheel', inputs: { D: num(24), W: num(8), X: num(26), Y: num(24) } },
         { kind: 'block', type: 'sb_group' },
+        { kind: 'block', type: 'sb_assemble' },
         { kind: 'block', type: 'sb_clear' },
       ],
     },
@@ -115,6 +139,7 @@ const TOOLBOX = {
         { kind: 'block', type: 'sb_resize', inputs: { W: num(20), D: num(20), H: num(20) } },
         { kind: 'block', type: 'sb_paint' },
         { kind: 'block', type: 'sb_hole' },
+        { kind: 'block', type: 'sb_round', inputs: { R: num(2) } },
         { kind: 'block', type: 'sb_copy', inputs: { X: num(25), Y: num(0), UP: num(0) } },
       ],
     },
@@ -156,6 +181,22 @@ const TOOLBOX = {
         { kind: 'block', type: 'math_constrain', inputs: { VALUE: num(50), LOW: num(1), HIGH: num(100) } },
         { kind: 'block', type: 'math_random_int', inputs: { FROM: num(1), TO: num(10) } },
         { kind: 'block', type: 'math_constant' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Simulation', colour: SIM_HUE, contents: [
+        { kind: 'block', type: 'sb_when_sim' },
+        { kind: 'block', type: 'sb_push', inputs: { F: num(0.5), A: num(0), T: num(0.5) } },
+        { kind: 'block', type: 'sb_drive', inputs: { V: num(2) } },
+        { kind: 'block', type: 'sb_steer' },
+        { kind: 'block', type: 'sb_brake' },
+        { kind: 'block', type: 'sb_wait', inputs: { T: num(1) } },
+        { kind: 'block', type: 'sb_sense' },
+        { kind: 'block', type: 'sb_say' },
+        { kind: 'block', type: 'sb_material' },
+        { kind: 'block', type: 'sb_gravity' },
+        { kind: 'block', type: 'sb_floor' },
+        { kind: 'block', type: 'sb_wind', inputs: { V: num(5), A: num(0) } },
       ],
     },
     { kind: 'category', name: 'Variables', colour: '330', custom: 'VARIABLE' },
@@ -272,6 +313,44 @@ export const EXAMPLES: { name: string; make: () => object }[] = [
     }))),
   },
   {
+    name: 'Car that drives itself',
+    make: () => program([],
+      chain(
+        add('box', C.red, [80, 40, 6], [0, 0, 9]),
+        add('box', C.blue, [36, 32, 16], [-6, 0, 15]),
+        { type: 'sb_round', inputs: ins({ R: 3 }) },
+        ...[[26, 24], [-26, 24], [26, -24], [-26, -24]].map(([X, Y]): J => ({ type: 'sb_wheel', fields: { COLOR: C.black }, inputs: ins({ D: 24, W: 8, X: X!, Y: Y! }) })),
+        { type: 'sb_assemble' }),
+      chain(
+        { type: 'sb_when_sim' },
+        { type: 'sb_drive', inputs: ins({ V: 2 }) },
+        { type: 'sb_wait', inputs: ins({ T: 2 }) },
+        { type: 'sb_steer', fields: { WAY: 'left' } },
+        { type: 'sb_wait', inputs: ins({ T: 3 }) },
+        { type: 'sb_steer', fields: { WAY: 'straight' } },
+        { type: 'sb_brake' },
+        { type: 'sb_say', fields: { TEXT: 'Parked!' } })),
+  },
+  {
+    name: 'Slide or tip?',
+    make: () => program([],
+      chain(add('box', C.orange, [20, 20, 70]), { type: 'sb_material', fields: { M: 'wood' } }),
+      chain(
+        { type: 'sb_when_sim' },
+        { type: 'sb_wait', inputs: ins({ T: 1 }) },
+        { type: 'sb_push', fields: { AT: 'top' }, inputs: ins({ F: 0.08, A: 0, T: 1 }) },
+        { type: 'sb_wait', inputs: ins({ T: 2 }) },
+        {
+          type: 'controls_if',
+          extraState: { hasElse: true },
+          inputs: {
+            IF0: { block: { type: 'logic_compare', fields: { OP: 'GT' }, inputs: { A: inp({ type: 'sb_sense', fields: { WHAT: 'tilt' } }), B: inp(45) } } },
+            DO0: { block: { type: 'sb_say', fields: { TEXT: 'It tipped over. Try a slippery floor!' } } },
+            ELSE: { block: { type: 'sb_say', fields: { TEXT: 'It stayed up.' } } },
+          },
+        })),
+  },
+  {
     // A push-pull stick: a V notch at the top end (puller) and a slot at the bottom end (pusher).
     name: 'Push-pull tool',
     // Pusher end: a 10 mm block flush under the 72 mm body, with a stepped groove running front to back.
@@ -308,298 +387,167 @@ export const EXAMPLES: { name: string; make: () => object }[] = [
   },
 ];
 
-/* ───────── running the blocks ───────── */
-interface Run { shapes: Shape[]; last: Shape | null; groupAt: number; steps: number; depth: number; ws: Blockly.Workspace; env: Map<string, number> }
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const fin = (v: number) => (Number.isFinite(v) ? v : 0);
-const r2 = (v: number) => Math.round(v * 100) / 100;
-const RAD = Math.PI / 180;
-const randomColor = () => PALETTE[Math.floor(Math.random() * 8)] ?? '#e8453c';
-const pickColor = (c: string) => (c === 'random' ? randomColor() : c);
+/* ───────── blocks → code (program.ts runs it) ───────── */
+const NAME_OF = new Map(PALETTE.map((c, i) => [c.toLowerCase(), COLOURS[i] ?? c]));
+const colour = (v: string) => JSON.stringify(NAME_OF.get(v.toLowerCase()) ?? v);
+const RESERVED = new Set([...LIBRARY.flatMap((g) => g.list.flatMap((c) => c.name.split(/\W+/))), 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'random', 'limit', 'count', 'isPrime', 'say', 'time', 'let', 'const', 'var', 'new', 'class', 'return', 'while', 'do', 'break', 'continue', 'else', 'true', 'false', 'null', 'this', 'in', 'of', 'switch', 'case', 'default', 'delete', 'typeof', 'void', 'with', 'yield', 'await', 'enum', 'import', 'export', 'try', 'catch', 'throw', 'undefined', 'Math']);
 
-class BlockError extends Error {
-  constructor(msg: string, readonly block: Blockly.Block) {
-    super(msg);
-  }
-}
-class LoopSignal { constructor(readonly kind: 'BREAK' | 'CONTINUE') {} }
-class ReturnSignal { constructor(readonly value: number) {} }
-
-const isPrime = (n: number) => {
-  if (n < 2 || !Number.isInteger(n)) return false;
-  for (let d = 2; d * d <= n; d++) if (n % d === 0) return false;
-  return true;
-};
-
-function value(b: Blockly.Block | null, run: Run): number {
-  if (!b || !b.isEnabled()) return 0;
-  const n = (name: string) => value(b.getInputTargetBlock(name), run);
-  const f = (name: string) => String(b.getFieldValue(name));
-  switch (b.type) {
-    case 'math_number':
-      return fin(Number(b.getFieldValue('NUM')));
-    case 'variables_get':
-      return run.env.get(f('VAR')) ?? 0;
-    case 'math_arithmetic': {
-      const a = n('A');
-      const c = n('B');
-      return fin({ ADD: a + c, MINUS: a - c, MULTIPLY: a * c, DIVIDE: a / c, POWER: a ** c }[f('OP')] ?? 0);
-    }
-    case 'math_trig': {
-      const x = n('NUM');
-      const r = { SIN: Math.sin(x * RAD), COS: Math.cos(x * RAD), TAN: Math.tan(x * RAD), ASIN: Math.asin(x) / RAD, ACOS: Math.acos(x) / RAD, ATAN: Math.atan(x) / RAD }[f('OP')];
-      return fin(Math.round((r ?? 0) * 1e9) / 1e9);
-    }
-    case 'math_single': {
-      const x = n('NUM');
-      return fin({ ROOT: Math.sqrt(x), ABS: Math.abs(x), NEG: -x, LN: Math.log(x), LOG10: Math.log10(x), EXP: Math.exp(x), POW10: 10 ** x }[f('OP')] ?? 0);
-    }
-    case 'math_round': {
-      const x = n('NUM');
-      return { ROUND: Math.round(x), ROUNDUP: Math.ceil(x), ROUNDDOWN: Math.floor(x) }[f('OP')] ?? x;
-    }
-    case 'math_modulo':
-      return fin(n('DIVIDEND') % n('DIVISOR'));
-    case 'math_constrain':
-      return clamp(n('VALUE'), n('LOW'), n('HIGH'));
-    case 'math_random_int': {
-      const lo = Math.ceil(Math.min(n('FROM'), n('TO')));
-      const hi = Math.floor(Math.max(n('FROM'), n('TO')));
-      return lo + Math.floor(Math.random() * (hi - lo + 1));
-    }
-    case 'math_constant':
-      return ({ PI: Math.PI, E: Math.E, GOLDEN_RATIO: (1 + Math.sqrt(5)) / 2, SQRT2: Math.SQRT2, SQRT1_2: Math.SQRT1_2, INFINITY: 0 } as Record<string, number>)[f('CONSTANT')] ?? 0;
-    case 'math_number_property': {
-      const x = n('NUMBER_TO_CHECK');
-      const p = f('PROPERTY');
-      const ok =
-        p === 'EVEN' ? x % 2 === 0 : p === 'ODD' ? Math.abs(x % 2) === 1 : p === 'PRIME' ? isPrime(x) : p === 'WHOLE' ? Number.isInteger(x)
-          : p === 'POSITIVE' ? x > 0 : p === 'NEGATIVE' ? x < 0 : p === 'DIVISIBLE_BY' ? n('DIVISOR') !== 0 && x % n('DIVISOR') === 0 : false;
-      return ok ? 1 : 0;
-    }
-    case 'logic_boolean':
-      return f('BOOL') === 'TRUE' ? 1 : 0;
-    case 'logic_negate':
-      return n('BOOL') ? 0 : 1;
-    case 'logic_operation':
-      return f('OP') === 'AND' ? (n('A') && n('B') ? 1 : 0) : n('A') || n('B') ? 1 : 0;
-    case 'logic_compare': {
-      const a = n('A');
-      const c = n('B');
-      return ({ EQ: a === c, NEQ: a !== c, LT: a < c, LTE: a <= c, GT: a > c, GTE: a >= c } as Record<string, boolean>)[f('OP')] ? 1 : 0;
-    }
-    case 'procedures_callreturn':
-      return call(b, run);
-  }
-  throw new BlockError(`The "${b.type}" block can't be used for numbers here.`, b);
-}
-
-/** Run a "My blocks" function: arguments go into its parameter variables, which are put back afterwards. */
-function call(b: Blockly.Block, run: Run): number {
-  const name = String(b.getFieldValue('NAME'));
-  const def = run.ws.getTopBlocks(false).find((t) => t.type.startsWith('procedures_def') && t.getFieldValue('NAME') === name && t.isEnabled());
-  if (!def) throw new BlockError(`There is no "${name}" block to run.`, b);
-  if (++run.depth > MAX_DEPTH) throw new BlockError(`"${name}" keeps running itself. Stop it sooner.`, b);
-  const ids: string[] = ((def as unknown as { getVarModels?: () => { getId(): string }[] }).getVarModels?.() ?? []).map((v) => v.getId());
-  const args = ids.map((_, i) => value(b.getInputTargetBlock(`ARG${i}`), run));
-  const saved = ids.map((id) => run.env.get(id));
-  ids.forEach((id, i) => run.env.set(id, args[i] ?? 0));
-  let out = 0;
-  try {
-    exec(def.getInputTargetBlock('STACK'), run);
-    if (def.getInput('RETURN')) out = value(def.getInputTargetBlock('RETURN'), run);
-  } catch (sig) {
-    if (sig instanceof ReturnSignal) out = sig.value;
-    else throw sig;
-  } finally {
-    ids.forEach((id, i) => (saved[i] === undefined ? run.env.delete(id) : run.env.set(id, saved[i]!)));
-    run.depth--;
-  }
-  return out;
-}
-
-function make(b: Blockly.Block, run: Run, kind: ShapeKind, color: string, size: { x: number; y: number; z: number }, pos: { x: number; y: number; z: number }, hole = false): Shape {
-  if (run.shapes.length >= MAX_SHAPES) throw new BlockError(`That is more than ${MAX_SHAPES} shapes. Try a smaller number.`, b);
-  const s: Shape = {
-    id: newId(),
-    kind,
-    pos: { x: r2(clamp(pos.x, -500, 500)), y: r2(clamp(pos.y, -200, 500)), z: r2(clamp(pos.z, -500, 500)) },
-    size: { x: r2(clamp(size.x, 0.5, 400)), y: r2(clamp(size.y, 0.5, 400)), z: r2(clamp(size.z, 0.5, 400)) },
-    rot: { x: 0, y: 0, z: 0 },
-    color: hole ? HOLE_COLOR : pickColor(color),
-    hole,
-    params: kind === 'cylinder' || kind === 'cone' ? { sides: 32 } : {},
-    flip: { x: false, y: false, z: false },
+/** Turn the blocks into a program. `lines` says which block made each line, to point at mistakes. */
+export function codeFrom(ws: Blockly.Workspace): { code: string; lines: (string | null)[] } {
+  const out: { text: string; id: string | null }[] = [];
+  const names = new Map<string, string>();
+  const used = new Set<string>();
+  /** A block name as a code name: "my tree" → my_tree. */
+  const safe = (key: string, raw: string) => {
+    const hit = names.get(key);
+    if (hit) return hit;
+    let n = raw.trim().replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/^(?=\p{N})/u, '_') || 'thing';
+    while (RESERVED.has(n) || used.has(n)) n += '_';
+    used.add(n);
+    names.set(key, n);
+    return n;
   };
-  run.shapes.push(s);
-  run.last = s;
-  return s;
-}
+  const varName = (id: string) => safe(`v:${id}`, ws.getVariableMap().getVariableById(id)?.getName() ?? 'x');
+  const fnName = (name: string) => safe(`f:${name.toLowerCase()}`, name);
+  const on = (b: Blockly.Block | null) => (b && b.isEnabled() ? b : null);
 
-function exec(first: Blockly.Block | null, run: Run): void {
-  for (let b = first; b; b = b.getNextBlock()) {
-    if (!b.isEnabled()) continue;
-    if (++run.steps > MAX_STEPS) throw new BlockError('That is a lot of steps! Try a smaller loop.', b);
-    const blk = b;
-    const n = (name: string) => value(blk.getInputTargetBlock(name), run);
-    const f = (name: string) => String(blk.getFieldValue(name));
-    const it = () => {
-      if (!run.last) throw new BlockError('Add a shape first, then change it.', blk);
-      return run.last;
-    };
-    const loopBody = (): boolean => {
-      try {
-        exec(blk.getInputTargetBlock('DO'), run);
-      } catch (sig) {
-        if (sig instanceof LoopSignal) return sig.kind === 'CONTINUE';
-        throw sig;
+  /** A value block as code. `tight`: put brackets round anything with an operator in it. */
+  function val(b0: Blockly.Block | null, tight = false): string {
+    const b = on(b0);
+    if (!b) return '0';
+    const f = (n: string) => String(b.getFieldValue(n));
+    const v = (n: string, t = false) => val(b.getInputTargetBlock(n), t);
+    const wrap = (x: string) => (tight ? `(${x})` : x);
+    switch (b.type) {
+      case 'math_number': return String(Number(f('NUM')) || 0);
+      case 'variables_get': return varName(f('VAR'));
+      case 'math_arithmetic': return wrap(`${v('A', true)} ${{ ADD: '+', MINUS: '-', MULTIPLY: '*', DIVIDE: '/', POWER: '**' }[f('OP')]} ${v('B', true)}`);
+      case 'math_trig': return `${f('OP').toLowerCase()}(${v('NUM')})`;
+      case 'math_single': {
+        const x = v('NUM');
+        if (f('OP') === 'NEG') return wrap(`-1 * ${v('NUM', true)}`);
+        if (f('OP') === 'POW10') return wrap(`10 ** ${v('NUM', true)}`);
+        return `Math.${({ ROOT: 'sqrt', ABS: 'abs', LN: 'log', LOG10: 'log10', EXP: 'exp' } as Record<string, string>)[f('OP')]}(${x})`;
       }
-      return true;
-    };
+      case 'math_round': return `Math.${({ ROUND: 'round', ROUNDUP: 'ceil', ROUNDDOWN: 'floor' } as Record<string, string>)[f('OP')]}(${v('NUM')})`;
+      case 'math_modulo': return wrap(`${v('DIVIDEND', true)} % ${v('DIVISOR', true)}`);
+      case 'math_constrain': return `limit(${v('VALUE')}, ${v('LOW')}, ${v('HIGH')})`;
+      case 'math_random_int': return `random(${v('FROM')}, ${v('TO')})`;
+      case 'math_constant': return ({ PI: 'Math.PI', E: 'Math.E', GOLDEN_RATIO: '1.618034', SQRT2: '1.414214', SQRT1_2: '0.707107' } as Record<string, string>)[f('CONSTANT')] ?? '0';
+      case 'math_number_property': {
+        const x = v('NUMBER_TO_CHECK', true);
+        const p = f('PROPERTY');
+        if (p === 'PRIME') return `isPrime(${v('NUMBER_TO_CHECK')})`;
+        return wrap(({ EVEN: `${x} % 2 == 0`, ODD: `${x} % 2 != 0`, WHOLE: `${x} % 1 == 0`, POSITIVE: `${x} > 0`, NEGATIVE: `${x} < 0`, DIVISIBLE_BY: `${x} % ${v('DIVISOR', true)} == 0` } as Record<string, string>)[p] ?? 'false');
+      }
+      case 'logic_boolean': return f('BOOL') === 'TRUE' ? 'true' : 'false';
+      case 'logic_negate': return `!${v('BOOL', true)}`;
+      case 'logic_operation': return wrap(`${v('A', true)} ${f('OP') === 'AND' ? '&&' : '||'} ${v('B', true)}`);
+      case 'logic_compare': return wrap(`${v('A', true)} ${{ EQ: '==', NEQ: '!=', LT: '<', LTE: '<=', GT: '>', GTE: '>=' }[f('OP')]} ${v('B', true)}`);
+      case 'procedures_callreturn': return call(b);
+      case 'sb_sense': return `${f('WHAT')}()`;
+    }
+    throw new ProgramError(`The "${b.type}" block can't be used for a value here.`);
+  }
+  const params = (def: Blockly.Block) => ((def as unknown as { getVarModels?: () => { getId(): string }[] }).getVarModels?.() ?? []).map((m) => varName(m.getId()));
+  function call(b: Blockly.Block): string {
+    const args: string[] = [];
+    for (let i = 0; b.getInput(`ARG${i}`); i++) args.push(val(b.getInputTargetBlock(`ARG${i}`)));
+    return `${fnName(String(b.getFieldValue('NAME')))}(${args.join(', ')})`;
+  }
+
+  function stack(first: Blockly.Block | null, pad: string) {
+    for (let b = first; b; b = b.getNextBlock()) if (b.isEnabled()) statement(b, pad);
+  }
+  function statement(b: Blockly.Block, pad: string) {
+    const f = (n: string) => String(b.getFieldValue(n));
+    const v = (n: string, t = false) => val(b.getInputTargetBlock(n), t);
+    const say = (text: string) => out.push({ text: pad + text, id: b.id });
+    const inside = (n: string) => stack(b.getInputTargetBlock(n), `${pad}  `);
+    const list = (...n: string[]) => n.map((x) => v(x)).join(', ');
+    const kind = () => JSON.stringify(f('KIND'));
     switch (b.type) {
       case 'sb_add':
-        // kids' x / y are left-right / front-back on the workplane; the editor's z axis points to the front
-        make(b, run, f('KIND') as ShapeKind, f('COLOR'), { x: n('W'), y: n('H'), z: n('D') }, { x: n('X'), y: n('UP'), z: -n('Y') }, f('HOLE') === 'TRUE');
-        break;
-      case 'sb_group':
-        run.groupAt = run.shapes.length;
-        break;
-      case 'sb_clear':
-        run.shapes = [];
-        run.last = null;
-        run.groupAt = 0;
-        break;
-      case 'sb_turn': {
-        const s = it();
-        const axis = f('AXIS') as 'x' | 'y' | 'z';
-        s.rot[axis] = r2((((s.rot[axis] + n('DEG')) % 360) + 360) % 360);
-        break;
-      }
-      case 'sb_move': {
-        const s = it();
-        s.pos = { x: r2(s.pos.x + n('X')), y: r2(s.pos.y + n('UP')), z: r2(s.pos.z - n('Y')) };
-        break;
-      }
-      case 'sb_resize':
-        it().size = { x: r2(clamp(n('W'), 0.5, 400)), y: r2(clamp(n('H'), 0.5, 400)), z: r2(clamp(n('D'), 0.5, 400)) };
-        break;
-      case 'sb_paint': {
-        const s = it();
-        if (!s.hole) s.color = pickColor(f('COLOR'));
-        break;
-      }
-      case 'sb_hole': {
-        const s = it();
-        s.hole = true;
-        s.color = HOLE_COLOR;
-        break;
-      }
-      case 'sb_copy': {
-        const s = it();
-        if (run.shapes.length >= MAX_SHAPES) throw new BlockError(`That is more than ${MAX_SHAPES} shapes.`, b);
-        const c: Shape = { ...structuredClone(s), id: newId() };
-        c.pos = { x: r2(s.pos.x + n('X')), y: r2(s.pos.y + n('UP')), z: r2(s.pos.z - n('Y')) };
-        run.shapes.push(c);
-        run.last = c;
-        break;
-      }
-      case 'sb_ring': {
-        const count = clamp(Math.floor(n('N')), 0, MAX_SHAPES);
-        const R = n('R');
-        const S = n('S');
-        for (let k = 0; k < count; k++) {
-          const a = (360 * k) / count;
-          const s = make(b, run, f('KIND') as ShapeKind, f('COLOR'), { x: S, y: S, z: S }, { x: R * Math.cos(a * RAD), y: n('UP'), z: -R * Math.sin(a * RAD) });
-          s.rot.y = r2(a);
-        }
-        break;
-      }
-      case 'sb_row': {
-        const count = clamp(Math.floor(n('N')), 0, MAX_SHAPES);
-        const S = n('S');
-        const step = S + n('G');
-        for (let k = 0; k < count; k++) make(b, run, f('KIND') as ShapeKind, f('COLOR'), { x: S, y: S, z: S }, { x: (k - (count - 1) / 2) * step, y: 0, z: -n('Y') });
-        break;
-      }
-      case 'sb_grid': {
-        const A = clamp(Math.floor(n('A')), 0, MAX_SHAPES);
-        const B = clamp(Math.floor(n('B')), 0, MAX_SHAPES);
-        const S = n('S');
-        const step = S + n('G');
-        for (let i = 0; i < A; i++)
-          for (let j = 0; j < B; j++) make(b, run, f('KIND') as ShapeKind, f('COLOR'), { x: S, y: S, z: S }, { x: (i - (A - 1) / 2) * step, y: 0, z: (j - (B - 1) / 2) * step });
-        break;
-      }
-      case 'sb_stack': {
-        const count = clamp(Math.floor(n('N')), 0, MAX_SHAPES);
-        const S = n('S');
-        for (let k = 0; k < count; k++) make(b, run, f('KIND') as ShapeKind, f('COLOR'), { x: S, y: S, z: S }, { x: n('X'), y: k * S, z: -n('Y') });
-        break;
-      }
+        say(`add(${kind()}, ${list('W', 'D', 'H', 'X', 'Y', 'UP')}, ${colour(f('COLOR'))});`);
+        if (f('HOLE') === 'TRUE') say('hole();');
+        return;
+      case 'sb_wheel': return void say(`wheel(${list('D', 'W', 'X', 'Y')}, ${colour(f('COLOR'))});`);
+      case 'sb_group': return void say('group();');
+      case 'sb_assemble': return void say('assemble();');
+      case 'sb_clear': return void say('clear();');
+      case 'sb_turn': return void say(`turn("${f('AXIS')}", ${v('DEG')});`);
+      case 'sb_move': return void say(`move(${list('X', 'Y', 'UP')});`);
+      case 'sb_resize': return void say(`resize(${list('W', 'D', 'H')});`);
+      case 'sb_paint': return void say(`paint(${colour(f('COLOR'))});`);
+      case 'sb_hole': return void say('hole();');
+      case 'sb_round': return void say(`roundEdges(${v('R')});`);
+      case 'sb_copy': return void say(`copy(${list('X', 'Y', 'UP')});`);
+      case 'sb_ring': return void say(`ring(${v('N')}, ${kind()}, ${list('R', 'S', 'UP')}, ${colour(f('COLOR'))});`);
+      case 'sb_row': return void say(`row(${v('N')}, ${kind()}, ${list('S', 'G', 'Y')}, ${colour(f('COLOR'))});`);
+      case 'sb_grid': return void say(`grid(${list('A', 'B')}, ${kind()}, ${list('S', 'G')}, ${colour(f('COLOR'))});`);
+      case 'sb_stack': return void say(`stack(${v('N')}, ${kind()}, ${list('S', 'X', 'Y')}, ${colour(f('COLOR'))});`);
+      case 'sb_material': return void say(`material("${f('M')}");`);
+      case 'sb_push': return void say(`push(${v('F')}, ${v('A')}, "${f('AT')}", ${v('T')});`);
+      case 'sb_drive': return void say(`drive(${v('V')});`);
+      case 'sb_steer': return void say(`steer("${f('WAY')}");`);
+      case 'sb_brake': return void say('brake();');
+      case 'sb_wait': return void say(`wait(${v('T')});`);
+      case 'sb_gravity': return void say(`gravity("${f('G')}");`);
+      case 'sb_floor': return void say(`floor("${f('F')}");`);
+      case 'sb_wind': return void say(`wind(${list('V', 'A')});`);
+      case 'sb_say': return void say(`say(${JSON.stringify(f('TEXT'))});`);
       case 'controls_repeat':
-      case 'controls_repeat_ext': {
-        const times = Math.floor(b.type === 'controls_repeat' ? Number(b.getFieldValue('TIMES')) : n('TIMES'));
-        for (let i = 0; i < Math.min(times, MAX_STEPS); i++) if (!loopBody()) break;
-        break;
-      }
+      case 'controls_repeat_ext':
+        out.push({ text: `${pad}for (let n = 0; n < Math.floor(${b.type === 'controls_repeat' ? Number(f('TIMES')) : v('TIMES')}); n++) {`.replace(/Math\.floor\((\d+)\)/, '$1'), id: b.id });
+        inside('DO');
+        return void say('}');
       case 'controls_for': {
-        const id = f('VAR');
-        const from = n('FROM');
-        const to = n('TO');
-        const by = Math.abs(n('BY')) || 1;
-        if (from <= to) {
-          for (let v = from; v <= to + 1e-9; v += by) {
-            run.env.set(id, v);
-            if (!loopBody()) break;
-          }
-        } else {
-          for (let v = from; v >= to - 1e-9; v -= by) {
-            run.env.set(id, v);
-            if (!loopBody()) break;
-          }
-        }
-        break;
+        const by = v('BY');
+        say(`for (${varName(f('VAR'))} of count(${v('FROM')}, ${v('TO')}${by === '1' ? '' : `, ${by}`})) {`);
+        inside('DO');
+        return void say('}');
       }
-      case 'controls_whileUntil': {
-        const until = f('MODE') === 'UNTIL';
-        while (until ? !n('BOOL') : n('BOOL')) {
-          if (++run.steps > MAX_STEPS) throw new BlockError('This loop never stops. Check its test.', b);
-          if (!loopBody()) break;
-        }
-        break;
-      }
-      case 'controls_flow_statements':
-        throw new LoopSignal(f('FLOW') === 'CONTINUE' ? 'CONTINUE' : 'BREAK');
-      case 'controls_if': {
-        let done = false;
+      case 'controls_whileUntil':
+        say(`while (${f('MODE') === 'UNTIL' ? `!${v('BOOL', true)}` : v('BOOL')}) {`);
+        inside('DO');
+        return void say('}');
+      case 'controls_flow_statements': return void say(f('FLOW') === 'CONTINUE' ? 'continue;' : 'break;');
+      case 'controls_if':
         for (let k = 0; b.getInput(`IF${k}`); k++) {
-          if (n(`IF${k}`)) {
-            exec(b.getInputTargetBlock(`DO${k}`), run);
-            done = true;
-            break;
-          }
+          say(`${k ? '} else ' : ''}if (${b.getInputTargetBlock(`IF${k}`) ? v(`IF${k}`) : 'false'}) {`);
+          inside(`DO${k}`);
         }
-        if (!done && b.getInput('ELSE')) exec(b.getInputTargetBlock('ELSE'), run);
-        break;
-      }
-      case 'variables_set':
-        run.env.set(f('VAR'), n('VALUE'));
-        break;
-      case 'math_change': {
-        const id = f('VAR');
-        run.env.set(id, (run.env.get(id) ?? 0) + n('DELTA'));
-        break;
-      }
-      case 'procedures_callnoreturn':
-        call(b, run);
-        break;
-      case 'procedures_ifreturn':
-        if (n('CONDITION')) throw new ReturnSignal(b.getInput('VALUE') ? n('VALUE') : 0);
-        break;
-      default:
-        throw new BlockError(`The "${b.type}" block can't run here yet.`, b);
+        if (b.getInput('ELSE')) {
+          say('} else {');
+          inside('ELSE');
+        }
+        return void say('}');
+      case 'variables_set': return void say(`${varName(f('VAR'))} = ${v('VALUE')};`);
+      case 'math_change': return void say(`${varName(f('VAR'))} = ${varName(f('VAR'))} + ${v('DELTA', true)};`);
+      case 'procedures_callnoreturn': return void say(`${call(b)};`);
+      case 'procedures_ifreturn': return void say(`if (${v('CONDITION')}) return${b.getInput('VALUE') ? ` ${v('VALUE')}` : ''};`);
     }
+    throw new ProgramError(`The "${b.type}" block can't run here yet.`);
   }
+
+  const tops = ws.getTopBlocks(true).filter((b) => b.isEnabled() && !b.outputConnection);
+  const defs = tops.filter((b) => b.type.startsWith('procedures_def'));
+  const hats = tops.filter((b) => b.type === 'sb_when_sim');
+  const vars = Blockly.Variables.allUsedVarModels(ws).map((m) => `${varName(m.getId())} = 0`);
+  if (vars.length) out.push({ text: `let ${vars.join(', ')};`, id: null });
+  for (const d of defs) {
+    out.push({ text: `function ${fnName(String(d.getFieldValue('NAME')))}(${params(d).join(', ')}) {`, id: d.id });
+    stack(d.getInputTargetBlock('STACK'), '  ');
+    if (d.getInput('RETURN')) out.push({ text: `  return ${val(d.getInputTargetBlock('RETURN'))};`, id: d.id });
+    out.push({ text: '}', id: d.id });
+  }
+  for (const t of tops) if (!defs.includes(t) && !hats.includes(t)) stack(t, '');
+  for (const t of hats) {
+    out.push({ text: 'whenSimulates(() => {', id: t.id });
+    stack(t.getNextBlock(), '  ');
+    out.push({ text: '});', id: t.id });
+  }
+  return { code: out.map((l) => l.text).join('\n'), lines: out.map((l) => l.id) };
 }
 
 /* ───────── the panel ───────── */
@@ -607,13 +555,13 @@ const lightTheme = Blockly.Theme.defineTheme('sandbox-light', {
   name: 'sandbox-light',
   base: Blockly.Themes.Classic,
   componentStyles: {
-    workspaceBackgroundColour: '#f7faff',
-    toolboxBackgroundColour: '#e8f1fd',
-    toolboxForegroundColour: '#0f2240',
-    flyoutBackgroundColour: '#dce8fa',
-    flyoutForegroundColour: '#0f2240',
+    workspaceBackgroundColour: '#f1f1f2',
+    toolboxBackgroundColour: '#e6e7e9',
+    toolboxForegroundColour: '#1f2124',
+    flyoutBackgroundColour: '#dcdee1',
+    flyoutForegroundColour: '#1f2124',
     flyoutOpacity: 1,
-    scrollbarColour: '#a9c2e6',
+    scrollbarColour: '#b4b7bc',
     scrollbarOpacity: 0.9,
     insertionMarkerColour: '#1a6ae0',
     insertionMarkerOpacity: 0.35,
@@ -625,13 +573,13 @@ const darkTheme = Blockly.Theme.defineTheme('sandbox-dark', {
   name: 'sandbox-dark',
   base: Blockly.Themes.Classic,
   componentStyles: {
-    workspaceBackgroundColour: '#0e1b2f',
-    toolboxBackgroundColour: '#101f35',
-    toolboxForegroundColour: '#eaf2ff',
-    flyoutBackgroundColour: '#16294a',
-    flyoutForegroundColour: '#eaf2ff',
+    workspaceBackgroundColour: '#1f2123',
+    toolboxBackgroundColour: '#27292c',
+    toolboxForegroundColour: '#eeeff0',
+    flyoutBackgroundColour: '#34373b',
+    flyoutForegroundColour: '#eeeff0',
     flyoutOpacity: 1,
-    scrollbarColour: '#2f4d78',
+    scrollbarColour: '#54585e',
     scrollbarOpacity: 0.9,
     insertionMarkerColour: '#93c0ff',
     insertionMarkerOpacity: 0.4,
@@ -645,14 +593,7 @@ const pageIsDark = () => {
   return t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 };
 
-export function mountBlocks(host: HTMLElement, ed: Editor) {
-  const runBtn = h('button', { class: 'btn primary', type: 'button', title: 'Turn the blocks into shapes' }, '▶ Run blocks');
-  const keep = h('input', { type: 'checkbox', id: 'sb-keep' });
-  const pick = h('select', { id: 'sb-example', 'aria-label': 'Load an example design' }, h('option', { value: '' }, 'Examples…'));
-  EXAMPLES.forEach((e, i) => pick.append(h('option', { value: String(i) }, e.name)));
-  host.append(
-    h('div', { class: 'sb-bar' }, runBtn, pick, h('label', { class: 'check', for: 'sb-keep' }, keep, 'Keep my shapes'), h('p', { class: 'hint' }, 'Snap blocks together, then press Run.')),
-  );
+export function mountBlocks(host: HTMLElement, onEdit: () => void) {
   const wsHost = h('div', { id: 'sb-ws' });
   host.append(wsHost);
 
@@ -664,7 +605,7 @@ export function mountBlocks(host: HTMLElement, ed: Editor) {
     sounds: false,
     zoom: { controls: false, wheel: true, startScale: 0.62, minScale: 0.3, maxScale: 1.6 },
     move: { scrollbars: true, drag: true, wheel: false },
-    grid: { spacing: 28, length: 2, colour: '#7f9cc455', snap: false },
+    grid: { spacing: 28, length: 2, colour: '#8d919855', snap: false },
   });
   const applyTheme = () => {
     const want = pageIsDark() ? darkTheme : lightTheme;
@@ -688,43 +629,19 @@ export function mountBlocks(host: HTMLElement, ed: Editor) {
   ws.addChangeListener((e) => {
     if (e.isUiEvent) return;
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => kv.set(KEY_BLOCKS, Blockly.serialization.workspaces.save(ws)), 400);
+    saveTimer = window.setTimeout(() => {
+      kv.set(KEY_BLOCKS, Blockly.serialization.workspaces.save(ws));
+      onEdit();
+    }, 300);
   });
-  pick.addEventListener('change', () => {
-    const ex = EXAMPLES[Number(pick.value)];
-    pick.value = '';
-    if (!ex) return;
-    load(ex.make());
-    run();
-  });
-
-  function run() {
-    const out: Run = { shapes: [], last: null, groupAt: 0, steps: 0, depth: 0, ws, env: new Map() };
-    try {
-      for (const top of ws.getTopBlocks(true)) if (!top.outputConnection && !top.type.startsWith('procedures_def')) exec(top, out);
-    } catch (err) {
-      if (err instanceof BlockError) {
-        ws.getBlockById(err.block.id)?.select();
-        toast(err.message);
-        return;
-      }
-      if (err instanceof LoopSignal || err instanceof ReturnSignal) return toast('"break" and "return" only work inside a loop or a block of your own.');
-      throw err;
-    }
-    if (!out.shapes.length) return toast('Your blocks did not add any shapes. Try the "add a" block from Shapes.');
-    const next = structuredClone(ed.doc);
-    next.shapes = keep.checked ? [...next.shapes, ...out.shapes] : out.shapes;
-    ed.commit(next);
-    if (out.groupAt >= 2) {
-      ed.select(out.shapes.slice(0, out.groupAt).map((s) => s.id));
-      ed.actions.group();
-    } else ed.select([]);
-    ed.views.fit();
-    toast(`Made ${out.shapes.length} shape${out.shapes.length === 1 ? '' : 's'}${out.groupAt >= 2 ? ' and grouped some' : ''}. Undo (Ctrl+Z) to go back.`);
-  }
-  runBtn.addEventListener('click', run);
-
+  /** Point at the block that made a line of code. */
+  const show = (id: string | null | undefined) => {
+    const b = id ? ws.getBlockById(id) : null;
+    if (!b) return;
+    Blockly.common.setSelected(b);
+    ws.centerOnBlock(b.id);
+  };
   const resize = () => Blockly.svgResize(ws);
   new ResizeObserver(resize).observe(wsHost);
-  return { resize, workspace: ws };
+  return { resize, workspace: ws, code: () => codeFrom(ws), load, show };
 }

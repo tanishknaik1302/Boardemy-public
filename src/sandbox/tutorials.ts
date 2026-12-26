@@ -341,7 +341,7 @@ const CAR: Tutorial = {
     },
     {
       text: 'Select the whole car and press Assemble, so its parts move together. Then press ▶ Simulate and drive it!',
-      hint: 'Drag a box round the whole car and press Assemble (next to Group). Group would melt it into one solid where the wheels cannot turn; Assemble keeps the wheels turning. In Simulate drive with W A S D, add a Ramp, and press 4 views to see it from the top, front and side.',
+      hint: 'Drag a box round the whole car and press Assemble (next to Group). Group would melt it into one solid where the wheels cannot turn; Assemble keeps the wheels turning. In Simulation drive with W A S D, place a Ramp from the Props list, and press 4 views to see it from the top, front and side.',
       done: (d) => d.shapes.some((g) => g.kind === 'group' && g.assembly === true && fourCorners((g.children ?? []).filter(isWheel), (g.children ?? []).find((c) => c.kind === 'box' && c.size.y <= 12) ?? g)),
     },
   ],
@@ -438,8 +438,8 @@ const ROVER: Tutorial = {
       },
     },
     {
-      text: 'Select the whole rover and press Assemble. Then Simulate: add a Bump and drive over it!',
-      hint: 'Drag a box round everything and press Assemble. In Simulate, press + Bump and drive with W.',
+      text: 'Select the whole rover and press Assemble. Then Simulate: place a Bump and drive over it!',
+      hint: 'Drag a box round everything and press Assemble. In Simulation, click Bump in the Props list and drive with W.',
       done: (d) => assemblyWith(d, 6),
     },
   ],
@@ -502,7 +502,7 @@ const DOZER: Tutorial = {
     },
     {
       text: 'Make a pile of at least four loose blocks in front of it. Then Simulate and push them over!',
-      hint: 'Add Boxes of 20 × 20 × 20 a little way in front of the blade and stack a few. Don’t group them. In Simulate drive into them with W.',
+      hint: 'Add Boxes of 20 × 20 × 20 a little way in front of the blade and stack a few. Don’t group them. In Simulation drive into them with W.',
       done: (d) => looseOf(d, ['box']).filter((s) => Math.max(s.size.x, s.size.y, s.size.z) <= 35).length >= 4,
     },
   ],
@@ -573,7 +573,7 @@ const DOMINOES: Tutorial = {
       },
     },
     {
-      text: 'Keep every domino loose (not grouped). Then press Simulate, click the first one and press +X!',
+      text: 'Keep every domino loose (not grouped). Then press Simulate and Play, pick the first one and press Push!',
       hint: 'If you grouped them, pick the group and press Ungroup. Grouped or assembled dominoes would move as one block.',
       done: (d) => d.shapes.filter(isDomino).length >= 8,
     },
@@ -614,7 +614,7 @@ const BALLRUN: Tutorial = {
     },
     {
       text: 'Stand at least three loose targets on the floor past the low end of the ramp. Then Simulate!',
-      hint: 'Add thin boxes (W 5, H 34, D 26) a little past the low end. In Simulate try Moon gravity and Slow ×¼ too.',
+      hint: 'Add thin boxes (W 5, H 34, D 26) a little past the low end. In Simulation press Play. Try Moon gravity and ¼× slow too.',
       done: (d) => {
         const r = rampOf(d);
         if (!r) return false;

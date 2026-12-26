@@ -35,6 +35,24 @@ export interface Shape {
   multicolor?: boolean;
   /** Group made with Assemble (SANDBOX): its parts stay separate parts that move together in a simulation. */
   assembly?: boolean;
+  /** Rounded edges, in mm (SANDBOX, OpenCascade): applied when the group this shape is in is baked. */
+  round?: number;
+  /** A part made in the CAD workspace (SANDBOX): its features as JSON, which part of them, and its box as modelled (min x y z, max x y z). */
+  cad?: { doc: string; part: string; box: number[] };
+  /** Assembly (SANDBOX): how its children are held together; indexes into children, points and axes as at grouping time. */
+  joints?: ShapeJoint[];
+}
+
+export interface ShapeJoint {
+  t: 'fastened' | 'revolute' | 'slider' | 'cylindrical' | 'ball';
+  a: number;
+  b: number;
+  at: number[];
+  axis: number[];
+  /** Limits from where it stands now (degrees or mm), and a motor (rpm or mm/s). */
+  lo?: number;
+  hi?: number;
+  motor?: number;
 }
 
 export interface ShapeDoc { id: string; name: string; shapes: Shape[]; created: number; updated: number }

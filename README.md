@@ -25,7 +25,7 @@ Tinkercad-style 3D modelling · a real-time Arduino and circuit simulator · a 1
 |---|---|
 | <img src="docs/images/tutorial-rocket.jpg" alt="Building a rocket ship in the 3D workspace with the tutorial card" width="420"> | **3D design workspace**<br>Drop boxes, cylinders, cones, wedges, rings, text and more; resize, turn, mirror and line them up; cut holes and **Group** them into one solid. Export **STL** or colour **3MF** files ready for a slicer. |
 | <img src="docs/images/circuit-lesson.jpg" alt="A motor driven through a transistor, simulated in the circuit lab" width="420"> | **Circuit and Arduino lab**<br>Wire 24 parts onto an Arduino Uno in 3D, write the sketch, and press **Start simulation**: LEDs glow, servos turn, motors spin, the LCD prints and the serial monitor talks back. A **PCB view** turns the same design into a two-layer board. |
-| <img src="docs/images/sandbox-blocks.jpg" alt="SANDBOX: a castle built with Blockly blocks" width="420"> | **SANDBOX**<br>A free-build version of the 3D workspace with **Google Blockly**: snap blocks together (loops, variables, patterns) and press **Run** to build designs with code. |
+| <img src="docs/images/sandbox-blocks.jpg" alt="SANDBOX: a castle built with Blockly blocks" width="420"> | **SANDBOX**<br>Design with shapes, **CAD** (sketches, features, assemblies), **Google Blockly** blocks or typed code, then place your projects in the **Simulation** space: friction, slopes, gravity, wind, pushes in newtons and wheels that drive. |
 
 ## Highlights
 
@@ -75,7 +75,7 @@ src/shapes/      3D workspace: editor, handles, geometry, Manifold engine, expor
                  lessons, tutorials, home screen
 src/lab/         circuits: parts, netlist + DC solver + checks, sketch runtime, curriculum, examples
 src/lab3d/       app shell and the 3D circuit workspace (models, PCB view, lesson card)
-src/sandbox/     SANDBOX: Blockly blocks and the sandbox shell
+src/sandbox/     SANDBOX: CAD, blocks, typed code, OpenCascade solids and the physics simulation
 src/compare/     a test page comparing three-bvh-csg and Manifold side by side
 scripts/         esbuild scripts that produce the single-file HTML apps
 ```
@@ -83,7 +83,8 @@ scripts/         esbuild scripts that produce the single-file HTML apps
 | Area | Tech |
 |---|---|
 | Rendering, camera, picking | three.js |
-| Solid geometry (CSG, print solids) | Manifold (WebAssembly), three-bvh-csg as fallback |
+| Solid geometry (CSG, print solids) | Manifold (WebAssembly) in BOARDEMY, OpenCascade (WebAssembly) in SANDBOX, three-bvh-csg as fallback |
+| Physics (SANDBOX) | Rapier 3D (WebAssembly) |
 | Block coding | Google Blockly |
 | Language and bundling | TypeScript, esbuild (WASM inlined) |
 | Original 2D editor | Next.js + React (`src/app`, `src/lab/Editor.tsx`) |

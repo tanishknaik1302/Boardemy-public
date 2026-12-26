@@ -1,6 +1,6 @@
 /** Saving designs in this browser, undo history and the copy/paste clipboard. */
 import { toast } from './dialogs';
-import type { DocMeta, Shape, ShapeDoc, ShapeKind, ShapeParams, Vec3 } from './types';
+import type { DocMeta, Shape, ShapeJoint, ShapeDoc, ShapeKind, ShapeParams, Vec3 } from './types';
 
 export const kv = {
   get<T>(k: string, fallback: T): T {
@@ -52,6 +52,8 @@ const vec = (v: unknown, d: number, lo?: number, hi?: number): Vec3 => {
   return { x: fin(o.x, d, lo, hi), y: fin(o.y, d, lo, hi), z: fin(o.z, d, lo, hi) };
 };
 
+const nums = (v: unknown, n: number): v is number[] => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+const JOINTS = ['fastened', 'revolute', 'slider', 'cylindrical', 'ball'];
 export function sanitiseShape(raw: unknown, depth = 0): Shape | null {
   if (!raw || typeof raw !== 'object' || depth > 8) return null;
   const r = raw as Record<string, unknown>;
@@ -80,10 +82,15 @@ export function sanitiseShape(raw: unknown, depth = 0): Shape | null {
   };
   if (r.multicolor === true) shape.multicolor = true;
   if (r.assembly === true && kind === 'group') shape.assembly = true;
+  if (typeof r.round === 'number' && r.round > 0) shape.round = fin(r.round, 0, 0, 100);
+  const cad = r.cad as Shape['cad'];
+  if (cad && typeof cad.doc === 'string' && cad.doc.length < 1e6 && typeof cad.part === 'string' && nums(cad.box, 6)) shape.cad = { doc: cad.doc, part: cad.part, box: cad.box };
   if (kind === 'group') {
     const kids = Array.isArray(r.children) ? r.children.map((c) => sanitiseShape(c, depth + 1)).filter((c): c is Shape => c !== null) : [];
     if (!kids.length) return null;
     shape.children = kids;
+    // a joint names its parts by place, so it is only kept when every part was readable
+    if (shape.assembly && Array.isArray(r.joints) && Array.isArray(r.children) && kids.length === r.children.length) shape.joints = (r.joints as ShapeJoint[]).filter((j) => j && JOINTS.includes(j.t) && kids[j.a] && kids[j.b] && j.a !== j.b && nums(j.at, 3) && nums(j.axis, 3));
     const bs = (r.base && typeof r.base === 'object' ? r.base : {}) as Record<string, unknown>;
     shape.base = { min: vec(bs.min, 0, -1e4, 1e4), max: vec(bs.max, 1, -1e4, 1e4) };
   }

@@ -223,7 +223,7 @@ function hash(str: string): string {
 
 function childKey(c: Shape): string {
   const v = (a: Vec3) => `${round(a.x)},${round(a.y)},${round(a.z)}`;
-  const own = `${c.kind}|${v(c.pos)}|${v(c.size)}|${v(c.rot)}|${c.hole ? 1 : 0}|${c.color}|${c.multicolor ? 1 : 0}|${geoSig(c)}`;
+  const own = `${c.kind}|${v(c.pos)}|${v(c.size)}|${v(c.rot)}|${c.hole ? 1 : 0}|${c.color}|${c.multicolor ? 1 : 0}|${geoSig(c)}${c.round ? `|r${c.round}` : ''}${c.cad ? `|c${c.cad.part}|${hash(c.cad.doc)}` : ''}`;
   return c.children ? `${own}[${c.children.map(childKey).join(';')}]` : own;
 }
 
